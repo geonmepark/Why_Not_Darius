@@ -1,4 +1,4 @@
-import type { DraftState, LcuSnapshot, LcuStatusEvent } from './lcu/types';
+import type { DraftState, LcuSnapshot, LcuStatusEvent, PlayerProfile, Position } from './lcu/types';
 
 export type {
   DraftPart,
@@ -7,7 +7,37 @@ export type {
   LcuSnapshot,
   LcuStatus,
   LcuStatusEvent,
+  PlayerProfile,
+  Position,
+  ProfilePart,
+  RecentGame,
 } from './lcu/types';
+
+/** userData/data/pool.json — 라인별로 내가 고정·제외한 챔피언 (LCU 숫자 키) */
+export interface PoolFile {
+  version: 1;
+  pinned: Partial<Record<Position, string[]>>;
+  excluded: string[];
+}
+
+/** 한 판의 매치업 기록 (Phase 4). 맞라인은 렌더러가 상대 픽·포지션으로 추정한다 */
+export interface MatchupRecord {
+  gameId: number;
+  /** epoch ms */
+  at: number;
+  myChampion: string;
+  myPosition: Position | null;
+  enemies: string[];
+  /** 상대 포지션을 LCU 가 줬다면 enemies 와 같은 순서, 아니면 null */
+  enemyPositions: (Position | null)[];
+  win: boolean;
+}
+
+/** 계정 데이터 + 매치업 기록. 계정 데이터를 아직 못 읽었으면 profile 은 null */
+export interface PlayerData {
+  profile: PlayerProfile | null;
+  matchups: MatchupRecord[];
+}
 
 /** 상대 챔피언 DDragon id("Aatrox") → 카운터픽 id 배열 (최대 3개) */
 export type CounterMap = Record<string, string[]>;
@@ -65,6 +95,11 @@ export type ElectronApi = {
   getAppVersion: () => Promise<string>;
   getAutoUpdateStatus: () => Promise<AutoUpdateStatus>;
   onAutoUpdateStatus: (cb: (status: AutoUpdateStatus) => void) => () => void;
+
+  getPlayerData: () => Promise<PlayerData>;
+  onPlayerData: (cb: (data: PlayerData) => void) => () => void;
+  getPool: () => Promise<PoolFile>;
+  setPool: (pool: PoolFile) => Promise<PoolFile>;
 
   getSettings: () => Promise<AppSettings>;
   setSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;

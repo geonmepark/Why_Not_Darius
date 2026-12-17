@@ -8,6 +8,8 @@ import type {
   ElectronApi,
   LcuSnapshot,
   LcuStatusEvent,
+  PlayerData,
+  PoolFile,
 } from './api-types';
 
 contextBridge.exposeInMainWorld('electronApi', {
@@ -41,6 +43,15 @@ contextBridge.exposeInMainWorld('electronApi', {
     ipcRenderer.on('app:update-status', listener);
     return () => ipcRenderer.removeListener('app:update-status', listener);
   },
+
+  getPlayerData: (): Promise<PlayerData> => ipcRenderer.invoke('player:get'),
+  onPlayerData: (cb: (data: PlayerData) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, data: PlayerData) => cb(data);
+    ipcRenderer.on('player:data', listener);
+    return () => ipcRenderer.removeListener('player:data', listener);
+  },
+  getPool: (): Promise<PoolFile> => ipcRenderer.invoke('pool:get'),
+  setPool: (pool: PoolFile): Promise<PoolFile> => ipcRenderer.invoke('pool:set', pool),
 
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   setSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>

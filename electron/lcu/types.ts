@@ -37,6 +37,31 @@ export interface DraftState {
   degraded: DraftPart[];
 }
 
+/** 계정 데이터에서 각자 따로 검증하는 묶음 — 하나가 깨지면 그걸 쓰는 표시만 숨긴다 */
+export type ProfilePart = 'mastery' | 'history' | 'owned';
+
+export interface RecentGame {
+  gameId: number;
+  /** epoch ms */
+  createdAt: number;
+  championId: string;
+  win: boolean;
+  /** 전적의 lane/role 이 믿을 만할 때만. 없으면 렌더러가 챔피언 주 포지션으로 보완한다 */
+  position: Position | null;
+}
+
+/** LCU 에서 읽은 내 계정 데이터 — 파일에 저장하지 않고 연결·게임 종료 때마다 새로 읽는다 */
+export interface PlayerProfile {
+  /** 협곡 최근 경기, 최신순 */
+  games: RecentGame[];
+  /** championId → 숙련도 점수 */
+  mastery: Record<string, number>;
+  /** 보유(+무료) 챔피언. 못 읽었으면 null — 그땐 "미보유" 판정을 하지 않는다 */
+  owned: string[] | null;
+  fetchedAt: number;
+  degraded: ProfilePart[];
+}
+
 // IPC 메시지 shape
 export interface LcuStatusEvent {
   status: LcuStatus;

@@ -14,6 +14,7 @@ import { CounterAlert } from './CounterAlert';
 import { UpdateBanner } from './UpdateBanner';
 import { DraftHeader } from './DraftHeader';
 import { LcuDegradedBanner } from './LcuDegradedBanner';
+import { IdleSummary } from './IdleSummary';
 
 export function HomePageClient() {
   const status = useLcuStore((s) => s.status);
@@ -59,9 +60,7 @@ export function HomePageClient() {
             <p className="text-zinc-600 text-sm">클라이언트 실행 시 자동으로 연결됩니다</p>
           </div>
         ) : !inChampSelect ? (
-          <div className="flex flex-col items-center justify-center h-full text-center">
-            <p className="text-zinc-400">챔피언 선택 화면을 기다리는 중...</p>
-          </div>
+          <IdleSummary />
         ) : !champions ? (
           <p className="text-center text-sm text-zinc-500 py-8">
             {championsFailed

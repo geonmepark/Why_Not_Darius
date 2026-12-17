@@ -13,6 +13,7 @@ import { ChampionGrid } from './ChampionGrid';
 import { CounterPickerDialog } from './CounterPickerDialog';
 import { CounterIoButtons } from './CounterIoButtons';
 import { AppSettingsPanel } from './AppSettingsPanel';
+import { ChampionPoolPanel } from './ChampionPoolPanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AppVersion } from '@/components/common/AppVersion';
 
@@ -110,10 +111,17 @@ export function SetupPageClient() {
           <TabsTrigger value="counters" className="flex-1 text-sm">
             카운터
           </TabsTrigger>
+          <TabsTrigger value="pool" className="flex-1 text-sm">
+            내 챔프 폭
+          </TabsTrigger>
           <TabsTrigger value="app" className="flex-1 text-sm">
             앱 설정
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="pool">
+          <ChampionPoolPanel />
+        </TabsContent>
 
         <TabsContent value="app">
           <AppSettingsPanel />

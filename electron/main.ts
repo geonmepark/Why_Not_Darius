@@ -17,10 +17,20 @@ import { pathToFileURL } from 'node:url';
 import { autoUpdater } from 'electron-updater';
 import { LcuWatcher } from './lcu/watcher';
 import { normalizeDraft, redactIdentifiers } from './lcu/normalize';
+import { normalizeProfile } from './lcu/profile';
+import { lcuGet } from './lcu/rest';
+import { readPool, writePool } from './storage/pool';
 import { getCountersPath, isCountersFile, readCounters, writeCounters } from './storage/counters';
 import { readSettings, writeSettings } from './storage/settings';
-import type { AppSettings, AutoUpdateStatus, CountersFile, CountersIoResult } from './api-types';
-import type { DraftPart, DraftState, LcuSnapshot, LcuStatusEvent } from './lcu/types';
+import type {
+  AppSettings,
+  AutoUpdateStatus,
+  CountersFile,
+  CountersIoResult,
+  PlayerData,
+  PoolFile,
+} from './api-types';
+import type { DraftState, LcuCredentials, LcuSnapshot, LcuStatusEvent } from './lcu/types';
 
 /**
  * 앱 이름을 명시하지 않으면 dev 는 Electron 기본값을, 설치본은 빌드 설정값을 쓴다.
@@ -104,6 +114,11 @@ let watcher: LcuWatcher | null = null;
 const snapshot: LcuSnapshot = { status: 'disconnected', draft: null };
 
 let settings: AppSettings = { autoShow: true, alwaysOnTop: true, dockRight: false };
+
+/** 연결된 동안의 LCU 자격증명 — REST 조회에 쓴다 */
+let credentials: LcuCredentials | null = null;
+let player: PlayerData = { profile: null, matchups: [] };
+let pool: PoolFile = { version: 1, pinned: {}, excluded: [] };
 
 const appIconPath = path.join(__dirname, '../public/icons/app-icon.png');
 
@@ -189,18 +204,22 @@ function getDiagnosticsDir(): string {
   return path.join(app.getPath('userData'), 'data', 'diagnostics');
 }
 
-let lastDiagnosticsKey = '';
+const lastDiagnosticsKey: Record<string, string> = {};
 
 /**
  * 롤 패치로 LCU 형식이 바뀌어 일부를 못 읽었을 때, 고칠 수 있도록 원본을 남긴다.
  * 세션 이벤트는 초당 여러 번 오므로 같은 고장은 챔프 선택 한 번에 한 번만 쓴다.
  * 소환사를 특정할 수 있는 값은 지우고 저장한다 — 사용자가 이 파일을 그대로 보내도 된다.
  */
-function recordDiagnostics(raw: unknown, degraded: DraftPart[]): void {
+function recordDiagnostics(
+  name: 'lcu-session' | 'lcu-profile',
+  raw: unknown,
+  degraded: string[],
+): void {
   const key = degraded.join(',');
-  if (key === lastDiagnosticsKey) return;
-  lastDiagnosticsKey = key;
-  console.error('[lcu] 읽지 못한 필드 묶음:', key);
+  if (key === lastDiagnosticsKey[name]) return;
+  lastDiagnosticsKey[name] = key;
+  console.error(`[lcu] ${name} 읽지 못한 묶음:`, key);
   try {
     const dir = getDiagnosticsDir();
     fs.mkdirSync(dir, { recursive: true });
@@ -208,10 +227,10 @@ function recordDiagnostics(raw: unknown, degraded: DraftPart[]): void {
       recordedAt: new Date().toISOString(),
       appVersion: readAppVersion(),
       degraded,
-      session: redactIdentifiers(raw),
+      response: redactIdentifiers(raw),
     };
     fs.writeFileSync(
-      path.join(dir, 'lcu-session-latest.json'),
+      path.join(dir, `${name}-latest.json`),
       `${JSON.stringify(report, null, 2)}\n`,
       'utf-8',
     );
@@ -267,6 +286,63 @@ function exitChampSelect(): void {
   if (prev.shown === 'minimized') mainWindow.minimize();
 }
 
+function publishPlayer(): void {
+  mainWindow?.webContents.send('player:data', player);
+}
+
+/** 진단용으로 목록 앞부분만 남긴다 — 전적 전체를 파일로 남기지 않는다 */
+const head = (v: unknown) => (Array.isArray(v) ? v.slice(0, 2) : v);
+
+/**
+ * 숙련도·최근 전적·보유 챔피언을 읽는다. 연결 직후엔 LCU 가 덜 떠서 전부 실패할 수 있어
+ * 전부 실패면 15초 간격으로 두 번 더 시도한다. 일부만 실패하면 그 표시만 숨긴다.
+ */
+async function refreshProfile(attempt = 0): Promise<void> {
+  const creds = credentials;
+  if (!creds) return;
+  const [mastery, history, owned] = await Promise.all([
+    lcuGet(creds, '/lol-champion-mastery/v1/local-player/champion-mastery'),
+    lcuGet(
+      creds,
+      '/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=49',
+    ),
+    lcuGet(creds, '/lol-champions/v1/owned-champions-minimal'),
+  ]);
+  if (credentials !== creds) return; // 그 사이 끊겼거나 다시 연결됨
+  const body = (r: Awaited<ReturnType<typeof lcuGet>>) =>
+    r.ok && r.status === 200 ? r.body : undefined;
+  const responses = { mastery: body(mastery), history: body(history), owned: body(owned) };
+  const profile = normalizeProfile(responses);
+
+  if (profile.degraded.length === 3 && attempt < 2) {
+    setTimeout(() => void refreshProfile(attempt + 1), 15_000);
+    return;
+  }
+  if (profile.degraded.length > 0) {
+    const h = responses.history as { games?: { games?: unknown } } | undefined;
+    recordDiagnostics(
+      'lcu-profile',
+      {
+        mastery: head(responses.mastery),
+        history: h?.games?.games ? head(h.games.games) : responses.history,
+        owned: head(responses.owned),
+      },
+      profile.degraded,
+    );
+  }
+  player = { ...player, profile };
+  publishPlayer();
+}
+
+function registerPlayerIpc(): void {
+  ipcMain.handle('player:get', (): PlayerData => player);
+  ipcMain.handle('pool:get', (): PoolFile => pool);
+  ipcMain.handle('pool:set', (_e, raw: unknown): PoolFile => {
+    pool = writePool(raw);
+    return pool;
+  });
+}
+
 function registerSettingsIpc(): void {
   ipcMain.handle('settings:get', (): AppSettings => settings);
   ipcMain.handle('settings:set', (_e, patch: unknown): AppSettings => {
@@ -285,6 +361,8 @@ function startWatcher(): void {
   watcher = new LcuWatcher((event) => {
     switch (event.type) {
       case 'connected': {
+        credentials = event.credentials;
+        setTimeout(() => void refreshProfile(), 3_000);
         snapshot.status = 'connected';
         const payload: LcuStatusEvent = { status: 'connected' };
         mainWindow?.webContents.send('lcu:status', payload);
@@ -292,6 +370,7 @@ function startWatcher(): void {
       }
 
       case 'disconnected': {
+        credentials = null;
         snapshot.status = 'disconnected';
         snapshot.draft = null;
         const payload: LcuStatusEvent = { status: 'disconnected' };
@@ -302,7 +381,8 @@ function startWatcher(): void {
 
       case 'champ-select': {
         const draft = normalizeDraft(event.session);
-        if (draft.degraded.length > 0) recordDiagnostics(event.session, draft.degraded);
+        if (draft.degraded.length > 0)
+          recordDiagnostics('lcu-session', event.session, draft.degraded);
         publishDraft(draft);
         enterChampSelect();
         break;
@@ -310,8 +390,17 @@ function startWatcher(): void {
 
       case 'champ-select-end': {
         publishDraft(null);
-        lastDiagnosticsKey = '';
+        lastDiagnosticsKey['lcu-session'] = '';
         exitChampSelect();
+        break;
+      }
+
+      case 'gameflow': {
+        // 전적 반영이 늦을 수 있어 조금 뒤 한 번, 1분 뒤 한 번 더 읽는다
+        if (event.phase === 'EndOfGame') {
+          setTimeout(() => void refreshProfile(), 5_000);
+          setTimeout(() => void refreshProfile(), 60_000);
+        }
         break;
       }
 
@@ -440,6 +529,8 @@ if (hasInstanceLock) {
     registerCountersIpc();
     settings = readSettings();
     registerSettingsIpc();
+    pool = readPool();
+    registerPlayerIpc();
 
     app.dock?.setIcon(appIconPath);
     createWindow();

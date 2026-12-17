@@ -1,8 +1,8 @@
 import { app } from 'electron';
-import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { AppSettings } from '../api-types';
+import { readJsonFile, writeJsonFile } from './json-file';
 
 /**
  * 항목마다 .catch 로 기본값을 둔다 — 한 항목이 깨져도 나머지 설정은 살아남고,
@@ -26,13 +26,7 @@ export function parseSettings(raw: unknown): AppSettings {
 }
 
 export function readSettings(): AppSettings {
-  try {
-    const file = getSettingsPath();
-    if (fs.existsSync(file)) return parseSettings(JSON.parse(fs.readFileSync(file, 'utf-8')));
-  } catch (err) {
-    console.error('[settings] 읽기 실패, 기본값을 씁니다', err);
-  }
-  return parseSettings({});
+  return parseSettings(readJsonFile(getSettingsPath()) ?? {});
 }
 
 /** 렌더러가 보낸 값은 일부만 와도 되고, 모르는 키·틀린 타입은 버린다(현재 값 유지) */
@@ -42,10 +36,6 @@ export function writeSettings(current: AppSettings, patch: unknown): AppSettings
       Object.hasOwn(current, key) && typeof value === typeof current[key as keyof AppSettings],
   );
   const next = parseSettings({ ...current, ...Object.fromEntries(valid) });
-  const file = getSettingsPath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, 'utf-8');
-  fs.renameSync(tmp, file);
+  writeJsonFile(getSettingsPath(), next);
   return next;
 }

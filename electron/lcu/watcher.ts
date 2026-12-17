@@ -11,9 +11,12 @@ type WatcherEvent =
   /** 세션 원본 — 형식 검증과 정리는 normalizeDraft 가 한다 */
   | { type: 'champ-select'; session: unknown }
   | { type: 'champ-select-end' }
+  /** None / Lobby / ChampSelect / InProgress / EndOfGame ... */
+  | { type: 'gameflow'; phase: string }
   | { type: 'error'; message: string };
 
 const CHAMP_SELECT_EVENT = 'OnJsonApiEvent_lol-champ-select_v1_session';
+const GAMEFLOW_EVENT = 'OnJsonApiEvent_lol-gameflow_v1_gameflow-phase';
 
 export class LcuWatcher {
   /** 생성자로 넘어온 고정 경로 — 테스트/수동 지정용. 없으면 매번 자동 탐색한다. */
@@ -112,12 +115,17 @@ export class LcuWatcher {
 
     this.ws.on('open', () => {
       this.ws!.send(JSON.stringify([5, CHAMP_SELECT_EVENT]));
+      this.ws!.send(JSON.stringify([5, GAMEFLOW_EVENT]));
       this.emit({ type: 'connected', credentials });
     });
 
     this.ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw.toString()) as unknown[];
+        if (msg[0] === 8 && msg[1] === GAMEFLOW_EVENT) {
+          const data = (msg[2] as { data?: unknown } | undefined)?.data;
+          if (typeof data === 'string') this.emit({ type: 'gameflow', phase: data });
+        }
         if (msg[0] === 8 && msg[1] === CHAMP_SELECT_EVENT) {
           const payload = msg[2] as { data?: unknown; eventType?: string };
           // 픽이 끝나면 Delete 와 함께 data 가 비어 온다. 그대로 넘기면 받는 쪽에서 throw 가
