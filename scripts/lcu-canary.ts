@@ -9,6 +9,7 @@ import path from 'node:path';
 import { resolveLeagueLockfilePath } from '../electron/lcu/resolve-lockfile';
 import { lcuGet, readCredentials } from '../electron/lcu/rest';
 import { normalizeDraft, redactIdentifiers } from '../electron/lcu/normalize';
+import { normalizeProfile } from '../electron/lcu/profile';
 
 let fail = 0;
 const check = (label: string, ok: boolean, extra = '') => {
@@ -74,29 +75,51 @@ async function main(): Promise<void> {
     );
   }
 
-  console.log('\n계정 데이터 (Phase 2 에서 쓸 예정)');
-  const endpoints: [string, string, (b: unknown) => boolean][] = [
-    ['mastery', '/lol-champion-mastery/v1/local-player/champion-mastery', Array.isArray],
-    [
-      'match-history',
-      '/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19',
-      (b) => !!b && typeof b === 'object',
-    ],
-    ['pickable', '/lol-champions/v1/owned-champions-minimal', Array.isArray],
-  ];
-  for (const [name, url, shapeOk] of endpoints) {
+  console.log('\n계정 데이터 (내 챔프 폭·선픽 추천·매치업 기록)');
+  const urls = {
+    mastery: '/lol-champion-mastery/v1/local-player/champion-mastery',
+    history: '/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=49',
+    owned: '/lol-champions/v1/owned-champions-minimal',
+  } as const;
+  const bodies: Record<string, unknown> = {};
+  for (const [name, url] of Object.entries(urls)) {
     const res = await lcuGet(creds, url);
     if (res.ok) dump(name, res.body);
-    check(
-      name,
-      res.ok && res.status === 200 && shapeOk(res.body),
-      res.ok ? `HTTP ${res.status}` : res.error,
-    );
+    const ok = res.ok && res.status === 200;
+    check(`${name} 응답`, ok, res.ok ? `HTTP ${res.status}` : res.error);
+    bodies[name] = ok && res.ok ? res.body : undefined;
   }
+  const profile = normalizeProfile(bodies);
+  check(
+    '계정 데이터 묶음 해석',
+    profile.degraded.length === 0,
+    profile.degraded.join(', ') || '정상',
+  );
+  check('최근 협곡 경기', profile.games.length > 0, `${profile.games.length}판`);
+  check(
+    '경기 포지션 (비어 있으면 챔피언 주 포지션으로 보완됨)',
+    true,
+    `${profile.games.filter((g) => g.position).length}/${profile.games.length}판에 포지션 있음`,
+  );
+  const firstGame = (bodies.history as { games?: { games?: { participants?: unknown[] }[] } })
+    ?.games?.games?.[0];
+  check(
+    '경기 목록에 나 한 명만 담김 (participants[0] = 나 가정)',
+    (firstGame?.participants?.length ?? 1) === 1,
+    `participants ${firstGame?.participants?.length ?? '없음'}명`,
+  );
+  console.log(
+    '  보유 챔피언:',
+    profile.owned ? `${profile.owned.length}개` : '못 읽음',
+    '· 숙련도:',
+    `${Object.keys(profile.mastery).length}개`,
+  );
 
   if (fs.existsSync(dumpDir)) console.log(`\n덤프: ${dumpDir}`);
   console.log(
-    fail === 0 ? '\n전체 통과' : `\n${fail}건 실패 — normalize.ts 의 스키마를 덤프와 대조하세요`,
+    fail === 0
+      ? '\n전체 통과'
+      : `\n${fail}건 실패 — normalize.ts / profile.ts 스키마를 덤프와 대조하세요`,
   );
   process.exit(fail ? 1 : 0);
 }

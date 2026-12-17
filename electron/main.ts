@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 import { autoUpdater } from 'electron-updater';
 import { LcuWatcher } from './lcu/watcher';
 import { normalizeDraft, redactIdentifiers } from './lcu/normalize';
-import { normalizeProfile } from './lcu/profile';
+import { carryOver, normalizeProfile } from './lcu/profile';
 import { lcuGet } from './lcu/rest';
 import { readPool, writePool } from './storage/pool';
 import { readMatchups, writeMatchups } from './storage/matchups';
@@ -33,7 +33,13 @@ import type {
   PlayerData,
   PoolFile,
 } from './api-types';
-import type { DraftState, LcuCredentials, LcuSnapshot, LcuStatusEvent } from './lcu/types';
+import type {
+  DraftState,
+  LcuCredentials,
+  LcuSnapshot,
+  LcuStatusEvent,
+  ProfilePart,
+} from './lcu/types';
 
 /**
  * 앱 이름을 명시하지 않으면 dev 는 Electron 기본값을, 설치본은 빌드 설정값을 쓴다.
@@ -327,13 +333,19 @@ async function refreshProfile(attempt = 0): Promise<void> {
   const body = (r: Awaited<ReturnType<typeof lcuGet>>) =>
     r.ok && r.status === 200 ? r.body : undefined;
   const responses = { mastery: body(mastery), history: body(history), owned: body(owned) };
-  const profile = normalizeProfile(responses);
+  const fresh = normalizeProfile(responses);
 
-  if (profile.degraded.length === 3 && attempt < 2) {
+  if (fresh.degraded.length === 3 && attempt < 2 && !player.profile) {
     setTimeout(() => void refreshProfile(attempt + 1), 15_000);
     return;
   }
-  if (profile.degraded.length > 0) {
+  const unanswered = (Object.keys(responses) as ProfilePart[]).filter(
+    (part) => responses[part] === undefined,
+  );
+  const profile = carryOver(player.profile, fresh, unanswered);
+  // 진단 파일은 응답은 왔는데 형식이 틀린 묶음만 — 일시 오류는 남기지 않는다
+  const formatBroken = profile.degraded.filter((part) => !unanswered.includes(part));
+  if (formatBroken.length > 0) {
     const h = responses.history as { games?: { games?: unknown } } | undefined;
     recordDiagnostics(
       'lcu-profile',
@@ -342,7 +354,7 @@ async function refreshProfile(attempt = 0): Promise<void> {
         history: h?.games?.games ? head(h.games.games) : responses.history,
         owned: head(responses.owned),
       },
-      profile.degraded,
+      formatBroken,
     );
   }
   player = { ...player, profile };
@@ -424,6 +436,9 @@ function startWatcher(): void {
           setTimeout(() => void refreshProfile(), 5_000);
           setTimeout(() => void refreshProfile(), 60_000);
         }
+        // 새 챔프 선택 직전에도 읽는다 — 앞 판의 대기 기록을 이번 판이 덮기 전에 확정하고,
+        // 선픽 추천이 쓸 보유 챔피언·전적도 최신으로
+        if (event.phase === 'ChampSelect') void refreshProfile();
         break;
       }
 

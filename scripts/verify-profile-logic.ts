@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeProfile } from '../electron/lcu/profile';
+import { carryOver, normalizeProfile } from '../electron/lcu/profile';
 import { parsePool } from '../electron/storage/pool';
 import { readJsonFile, writeJsonFile } from '../electron/storage/json-file';
 import { computePool, mainPosition, toggleExclude, togglePin } from '../src/lib/pool';
@@ -117,6 +117,22 @@ for (const junk of [undefined, null, 'oops', 42]) {
     ok,
   );
 }
+
+console.log('일시 오류와 형식 변경 구분');
+const good = normalizeProfile({ mastery, history, owned });
+const blip = normalizeProfile({ mastery, history: undefined, owned });
+const carried = carryOver(good, blip, ['history']);
+check(
+  '응답 없던 전적은 이전 값 유지, 이상 표시 안 함',
+  carried.games.length === 4 && carried.degraded.length === 0,
+);
+const changed = normalizeProfile({ mastery, history: { games: history.games.games }, owned });
+check(
+  '응답은 왔는데 형식이 틀리면 그대로 이상 표시',
+  carryOver(good, changed, []).degraded.includes('history'),
+);
+check('이전 값이 없으면 그대로', carryOver(null, blip, ['history']).degraded.includes('history'));
+check('이전에도 못 읽었으면 유지하지 않음', carryOver(blip, blip, ['history']).games.length === 0);
 
 console.log('내 챔프 폭 파일');
 check('깨진 값 → 빈 기본값', same(parsePool([1, 2]), { version: 1, pinned: {}, excluded: [] }));

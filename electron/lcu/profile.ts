@@ -112,3 +112,25 @@ export function normalizeProfile(res: ProfileResponses, now = Date.now()): Playe
 
   return { games, mastery, owned, fetchedAt: now, degraded };
 }
+
+/**
+ * 응답 자체가 없던 묶음(HTTP 실패·시간 초과)은 롤 업데이트가 아니라 일시 오류다.
+ * 게임 직후처럼 LCU 가 잠깐 바쁠 때 이미 읽어 둔 값을 빈 값으로 덮지 않도록 이전 값을 쓴다.
+ * 응답은 왔는데 형식이 틀린 묶음은 그대로 degraded 로 둔다.
+ */
+export function carryOver(
+  prev: PlayerProfile | null,
+  next: PlayerProfile,
+  unanswered: ProfilePart[],
+): PlayerProfile {
+  if (!prev) return next;
+  const out: PlayerProfile = { ...next, degraded: [...next.degraded] };
+  for (const part of unanswered) {
+    if (prev.degraded.includes(part)) continue;
+    if (part === 'mastery') out.mastery = prev.mastery;
+    if (part === 'history') out.games = prev.games;
+    if (part === 'owned') out.owned = prev.owned;
+    out.degraded = out.degraded.filter((p) => p !== part);
+  }
+  return out;
+}

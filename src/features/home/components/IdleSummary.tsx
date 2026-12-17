@@ -86,7 +86,7 @@ export function IdleSummary() {
           )}
           {profile?.degraded.includes('history') && (
             <span className="block text-xs text-amber-300">
-              롤 업데이트로 최근 전적을 읽지 못했어요
+              최근 전적을 읽지 못했어요 — 롤 클라이언트가 바뀌었을 수 있어요
             </span>
           )}
         </span>
