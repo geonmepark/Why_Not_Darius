@@ -16,6 +16,7 @@ export function CounterAlert({
   foldOthers,
   poolKeys,
   counterKeysOf,
+  winsAgainst,
 }: {
   lane: LaneOpponent[];
   others: string[];
@@ -25,6 +26,8 @@ export function CounterAlert({
   poolKeys: Set<string>;
   /** 상대 LCU 키 → 내가 정한 카운터의 LCU 키 (순위 순) */
   counterKeysOf: (key: string) => string[];
+  /** 내 전적에서 이 상대에게 이긴 챔피언 — 카운터 미등록일 때 후보로 */
+  winsAgainst: (key: string) => { key: string; wins: number }[];
 }) {
   const draft = useLcuStore((s) => s.draft);
   const { byKey } = useChampionByKey();
@@ -51,6 +54,7 @@ export function CounterAlert({
         counterKeys={counterKeysOf(o.key)}
         championByKey={byKey}
         poolKeys={poolKeys}
+        winningPicks={winsAgainst(o.key)}
         draft={draft}
       />
     );
@@ -91,6 +95,7 @@ function OpponentCard({
   counterKeys,
   championByKey,
   poolKeys,
+  winningPicks,
   draft,
 }: {
   opponent: Champion;
@@ -98,6 +103,7 @@ function OpponentCard({
   counterKeys: string[];
   championByKey: Record<string, Champion>;
   poolKeys: Set<string>;
+  winningPicks: { key: string; wins: number }[];
   draft: DraftState;
 }) {
   const { options, best } = rankCounters(counterKeys, draft);
@@ -125,6 +131,30 @@ function OpponentCard({
               </div>
             ))}
           </div>
+          {winningPicks.some((w) => championByKey[w.key]) && (
+            <div className="mb-3">
+              <p className="mb-1.5 text-xs text-zinc-400">
+                내 전적에서 {opponent.name} 상대로 이긴 챔피언
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {winningPicks.map((w) =>
+                  championByKey[w.key] ? (
+                    <span
+                      key={w.key}
+                      className="flex items-center gap-1.5 rounded-md bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
+                    >
+                      <ChampionAvatar
+                        champion={championByKey[w.key]}
+                        size="xs"
+                        className="rounded-sm"
+                      />
+                      {championByKey[w.key].name} {w.wins}승
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            </div>
+          )}
           <Link
             href={`/app/setup?opponent=${encodeURIComponent(opponent.id)}`}
             className="block rounded-lg bg-blue-600 py-2 text-center text-sm font-semibold text-white hover:bg-blue-500"

@@ -33,6 +33,16 @@ export interface MatchupRecord {
   win: boolean;
 }
 
+/** 챔프 선택이 끝날 때 남기는 대기 기록 — 게임 후 전적에서 승패를 찾으면 MatchupRecord 가 된다 */
+export type PendingMatchup = Omit<MatchupRecord, 'gameId' | 'win'>;
+
+/** userData/data/matchups.json */
+export interface MatchupsFile {
+  version: 1;
+  pending: PendingMatchup | null;
+  games: MatchupRecord[];
+}
+
 /** 계정 데이터 + 매치업 기록. 계정 데이터를 아직 못 읽었으면 profile 은 null */
 export interface PlayerData {
   profile: PlayerProfile | null;

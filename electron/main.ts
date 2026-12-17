@@ -20,6 +20,8 @@ import { normalizeDraft, redactIdentifiers } from './lcu/normalize';
 import { normalizeProfile } from './lcu/profile';
 import { lcuGet } from './lcu/rest';
 import { readPool, writePool } from './storage/pool';
+import { readMatchups, writeMatchups } from './storage/matchups';
+import { capturePending, emptyMatchups, resolvePending } from './lcu/matchups';
 import { getCountersPath, isCountersFile, readCounters, writeCounters } from './storage/counters';
 import { readSettings, writeSettings } from './storage/settings';
 import type {
@@ -27,6 +29,7 @@ import type {
   AutoUpdateStatus,
   CountersFile,
   CountersIoResult,
+  MatchupsFile,
   PlayerData,
   PoolFile,
 } from './api-types';
@@ -119,6 +122,18 @@ let settings: AppSettings = { autoShow: true, alwaysOnTop: true, dockRight: fals
 let credentials: LcuCredentials | null = null;
 let player: PlayerData = { profile: null, matchups: [] };
 let pool: PoolFile = { version: 1, pinned: {}, excluded: [] };
+let matchups: MatchupsFile = emptyMatchups();
+
+/** 기록이 바뀌었을 때만 쓴다. 쓰기 실패는 기록 하나를 잃는 것 — 앱은 계속 돈다 */
+function saveMatchups(next: MatchupsFile): void {
+  matchups = next;
+  player = { ...player, matchups: next.games };
+  try {
+    writeMatchups(next);
+  } catch (err) {
+    console.error('[matchups] 저장 실패', err);
+  }
+}
 
 const appIconPath = path.join(__dirname, '../public/icons/app-icon.png');
 
@@ -331,6 +346,11 @@ async function refreshProfile(attempt = 0): Promise<void> {
     );
   }
   player = { ...player, profile };
+  // 전적을 제대로 읽었을 때만 대기 기록의 승패를 찾는다
+  if (!profile.degraded.includes('history')) {
+    const resolved = resolvePending(matchups, profile.games, Date.now());
+    if (resolved.changed) saveMatchups(resolved.file);
+  }
   publishPlayer();
 }
 
@@ -389,6 +409,9 @@ function startWatcher(): void {
       }
 
       case 'champ-select-end': {
+        // 내 픽이 확정된 채로 끝났으면 게임 후 승패를 붙일 대기 기록으로 남긴다
+        const pending = capturePending(snapshot.draft, Date.now());
+        if (pending) saveMatchups({ ...matchups, pending });
         publishDraft(null);
         lastDiagnosticsKey['lcu-session'] = '';
         exitChampSelect();
@@ -530,6 +553,8 @@ if (hasInstanceLock) {
     settings = readSettings();
     registerSettingsIpc();
     pool = readPool();
+    matchups = readMatchups();
+    player = { ...player, matchups: matchups.games };
     registerPlayerIpc();
 
     app.dock?.setIcon(appIconPath);

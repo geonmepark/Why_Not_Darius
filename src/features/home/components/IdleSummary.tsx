@@ -5,6 +5,7 @@ import { useChampionByKey } from '@/hooks/useChampions';
 import { usePlayerStore } from '@/store/player';
 import { useCounterStore } from '@/store/counter';
 import { computePool, mainPosition } from '@/lib/pool';
+import { frequentUnregistered } from '@/lib/matchups';
 import { POSITION_LABEL } from '@/types/champion';
 import { ChampionAvatar } from '@/features/setup/components/ChampionAvatar';
 
@@ -12,10 +13,17 @@ import { ChampionAvatar } from '@/features/setup/components/ChampionAvatar';
 export function IdleSummary() {
   const profile = usePlayerStore((s) => s.player.profile);
   const pool = usePlayerStore((s) => s.pool);
-  const counterCount = useCounterStore((s) => Object.keys(s.counters).length);
+  const counters = useCounterStore((s) => s.counters);
+  const records = usePlayerStore((s) => s.player.matchups);
+  const counterCount = Object.keys(counters).length;
   const { byKey, positionsByKey } = useChampionByKey();
 
   const position = mainPosition(profile, positionsByKey);
+  const missing = frequentUnregistered(
+    records,
+    positionsByKey,
+    (key) => (counters[byKey[key]?.id ?? ''] ?? []).length > 0,
+  ).filter((k) => byKey[k]);
   const top = position
     ? computePool(position, profile, pool, positionsByKey, 3).filter((e) => byKey[e.key])
     : [];
@@ -68,6 +76,14 @@ export function IdleSummary() {
       >
         <span>
           <span className="font-semibold text-zinc-100">카운터 {counterCount}개 등록됨</span>
+          {missing.length > 0 && (
+            <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-zinc-400">
+              자주 만난 상대 중 {missing.length}명은 카운터가 없어요
+              {missing.slice(0, 5).map((k) => (
+                <ChampionAvatar key={k} champion={byKey[k]} size="xs" className="rounded-sm" />
+              ))}
+            </span>
+          )}
           {profile?.degraded.includes('history') && (
             <span className="block text-xs text-amber-300">
               롤 업데이트로 최근 전적을 읽지 못했어요

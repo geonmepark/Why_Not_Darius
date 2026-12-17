@@ -7,9 +7,11 @@ import { useChampionByKey, useChampionMap } from '@/hooks/useChampions';
 import { rankCounters, splitOpponents } from '@/lib/draft';
 import { computePool, mainPosition } from '@/lib/pool';
 import { recommendBlindPicks, teamComp } from '@/lib/recommend';
+import { banSuggestions, recordVs, winningPicksAgainst } from '@/lib/matchups';
 import { POSITION_LABEL } from '@/types/champion';
 import { CounterAlert } from './CounterAlert';
 import { BlindPickCard, TeamCompCard } from './BlindPickCard';
+import { BanCard, MatchupCard } from './MatchupCards';
 
 /**
  * 챔프 선택 중 어떤 카드를 띄울지 정한다.
@@ -22,6 +24,7 @@ export function ChampSelectView() {
   const counters = useCounterStore((s) => s.counters);
   const profile = usePlayerStore((s) => s.player.profile);
   const pool = usePlayerStore((s) => s.pool);
+  const records = usePlayerStore((s) => s.player.matchups);
   const { byKey, positionsByKey } = useChampionByKey();
   const byId = useChampionMap();
 
@@ -43,6 +46,33 @@ export function ChampSelectView() {
     (counters[byKey[key]?.id ?? ''] ?? []).flatMap((id) => byId[id]?.key ?? []);
   const laneHasPickable = lane.some((o) => rankCounters(counterKeysOf(o.key), draft).best);
 
+  const action = draft.myAction;
+  if (action?.type === 'ban' && (action.inProgress || action.turnsUntil === 0) && position) {
+    return (
+      <BanCard
+        suggestions={banSuggestions(records, position, positionsByKey, draft)}
+        position={position}
+        recordCount={records.filter((r) => r.myPosition === position).length}
+        byKey={byKey}
+      />
+    );
+  }
+
+  if (meLocked && me?.championId && byKey[me.championId]) {
+    const opp = lane[0];
+    return (
+      <MatchupCard
+        me={byKey[me.championId]}
+        opponent={opp ? (byKey[opp.key] ?? null) : null}
+        estimated={opp?.estimated ?? false}
+        withChampion={
+          opp ? recordVs(records, opp.key, positionsByKey, me.championId) : { wins: 0, losses: 0 }
+        }
+        overall={opp ? recordVs(records, opp.key, positionsByKey) : { wins: 0, losses: 0 }}
+      />
+    );
+  }
+
   const counterAlert = (
     <CounterAlert
       lane={lane}
@@ -50,6 +80,7 @@ export function ChampSelectView() {
       foldOthers={lane.length > 0 || draft.myPosition !== null}
       poolKeys={poolKeys}
       counterKeysOf={counterKeysOf}
+      winsAgainst={(key) => winningPicksAgainst(records, key, positionsByKey)}
     />
   );
 

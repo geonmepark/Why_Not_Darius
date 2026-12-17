@@ -23,7 +23,9 @@ export function teamComp(draft: DraftState, byKey: Record<string, Champion>): Te
   const attack = allies.reduce((n, c) => n + c.info.attack, 0);
   const magic = allies.reduce((n, c) => n + c.info.magic, 0);
   const apShare = allies.length > 0 && attack + magic > 0 ? magic / (attack + magic) : null;
-  const frontline = allies.filter((c) => c.tags.includes('Tank') || c.tags.includes('Fighter')).length;
+  const frontline = allies.filter(
+    (c) => c.tags.includes('Tank') || c.tags.includes('Fighter'),
+  ).length;
   const warnings: string[] = [];
   // 한 명만 보고 편중을 말하긴 이르다
   if (allies.length >= 2 && apShare !== null) {
