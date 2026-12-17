@@ -21,7 +21,7 @@ export function HomePageClient() {
   const inChampSelect = useLcuStore((s) => s.draft !== null);
   const version = useAppVersion();
   useUpdatedNotice(version);
-  const { data: champions } = useChampions();
+  const { data: champions, isError: championsFailed } = useChampions();
 
   // LCU 숫자 키("266") → 챔피언
   const championByKey = useMemo<Record<string, Champion>>(
@@ -62,6 +62,12 @@ export function HomePageClient() {
           <div className="flex flex-col items-center justify-center h-full text-center">
             <p className="text-zinc-400">챔피언 선택 화면을 기다리는 중...</p>
           </div>
+        ) : !champions ? (
+          <p className="text-center text-sm text-zinc-500 py-8">
+            {championsFailed
+              ? '챔피언 정보를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'
+              : '챔피언 정보를 불러오는 중...'}
+          </p>
         ) : (
           <CounterAlert championByKey={championByKey} />
         )}

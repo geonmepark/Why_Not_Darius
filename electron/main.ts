@@ -253,9 +253,8 @@ function enterChampSelect(): void {
     });
   }
   if (settings.alwaysOnTop) win.setAlwaysOnTop(true);
-  // 롤 클라이언트의 포커스(채팅 입력 등)를 뺏지 않는다
-  if (beforeChampSelect.shown === 'hidden') win.showInactive();
-  if (beforeChampSelect.shown === 'minimized') win.restore();
+  // 롤 클라이언트의 포커스(채팅 입력 등)를 뺏지 않는다. restore() 는 창을 활성화하므로 쓰지 않는다
+  if (beforeChampSelect.shown) win.showInactive();
 }
 
 function exitChampSelect(): void {

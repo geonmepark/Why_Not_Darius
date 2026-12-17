@@ -5,6 +5,7 @@
  * 필드명은 실측 전 기준이다 — lcu-canary 덤프가 생기면 그 세션도 여기 넣는다.
  */
 import { normalizeDraft, redactIdentifiers } from '../electron/lcu/normalize';
+import { parseSettings } from '../electron/storage/settings';
 import { availability, phaseLabel, rankCounters, splitOpponents } from '../src/lib/draft';
 
 let fail = 0;
@@ -169,7 +170,37 @@ for (const junk of [null, undefined, 'oops', 42, [], { data: {} }]) {
   check(`엉뚱한 응답 ${JSON.stringify(junk) ?? 'undefined'} → throw 없이 전부 꺼짐`, ok, parts);
 }
 
+const nullPos = normalizeDraft({
+  ...ranked,
+  theirTeam: ranked.theirTeam.map((c) => ({ ...c, assignedPosition: null })),
+  myTeam: ranked.myTeam.map((c, i) => ({
+    ...c,
+    assignedPosition: i === 2 ? 42 : c.assignedPosition,
+  })),
+});
+check(
+  '포지션이 null·숫자로 와도 팀은 유지 (부가 필드가 핵심을 못 죽임)',
+  nullPos.degraded.length === 0 && nullPos.enemies.length === 5,
+);
+check('  그 포지션만 비움', nullPos.myPosition === null && nullPos.enemies[0].position === null);
+
+const ofa = normalizeDraft({
+  ...ranked,
+  theirTeam: ranked.theirTeam.map((c) => ({ ...c, championId: 238 })),
+});
+const ofaSplit = splitOpponents(ofa, positionsByKey);
+check('같은 챔피언 여럿이면 카드 하나', ofaSplit.lane.length + ofaSplit.others.length === 1);
+
 console.log('진단 파일 식별값 삭제');
+const withChat = redactIdentifiers({
+  ...ranked,
+  gameId: 7012345678,
+  chatDetails: { mucJwtDto: { jwt: 'eyJsecret' }, multiUserChatPassword: 'pw123' },
+}) as Record<string, unknown>;
+check(
+  'gameId·채팅 jwt·password 삭제',
+  !JSON.stringify(withChat).match(/7012345678|eyJsecret|pw123/),
+);
 const red = redactIdentifiers(ranked) as typeof ranked;
 check(
   'summonerId·gameName·puuid 삭제',
@@ -179,6 +210,22 @@ check(
   '챔피언·포지션은 유지',
   red.myTeam[0].championId === 122 && red.myTeam[0].assignedPosition === 'top',
 );
+
+console.log('설정 파일 — 깨져도 앱이 떠야 한다');
+const defaults = { autoShow: true, alwaysOnTop: true, dockRight: false };
+for (const junk of [[], null, 'x', 3, { autoShow: 'yes', dockRight: true }]) {
+  let r: unknown;
+  try {
+    r = parseSettings(junk);
+  } catch (err) {
+    r = String(err);
+  }
+  const expected =
+    junk && typeof junk === 'object' && !Array.isArray(junk)
+      ? { ...defaults, dockRight: true }
+      : defaults;
+  check(`설정 ${JSON.stringify(junk)} → throw 없이 기본값`, same(r, expected), JSON.stringify(r));
+}
 
 console.log(fail === 0 ? '\n전체 통과' : `\n${fail}건 실패`);
 process.exit(fail ? 1 : 0);

@@ -36,7 +36,9 @@ export function DraftHeader({ championByKey }: { championByKey: Record<string, C
         {draft.allies.length > 0 && (
           <TeamRow label="아군" slots={draft.allies} championByKey={championByKey} ally />
         )}
-        <TeamRow label="상대" slots={draft.enemies} championByKey={championByKey} />
+        {draft.enemies.length > 0 && (
+          <TeamRow label="상대" slots={draft.enemies} championByKey={championByKey} />
+        )}
         {banned.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             <span className="w-8 text-xs text-zinc-500">밴</span>

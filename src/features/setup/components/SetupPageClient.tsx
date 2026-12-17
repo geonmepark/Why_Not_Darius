@@ -19,6 +19,9 @@ import { AppVersion } from '@/components/common/AppVersion';
 // 서버 렌더에선 false, 클라이언트에선 true — 구독할 외부 상태는 없다
 const noopSubscribe = () => () => {};
 
+// 다이얼로그는 이 배열이 바뀔 때 고르던 목록을 초기화한다 — 매 렌더 새 [] 를 넘기면 선택이 날아간다
+const NO_COUNTERS: string[] = [];
+
 export function SetupPageClient() {
   const { data: champions, isLoading, isError } = useChampions();
   const championMap = useChampionMap();
@@ -120,10 +123,6 @@ export function SetupPageClient() {
           <p className="text-sm text-zinc-400">
             챔피언을 클릭해서 그 챔피언을 상대할 때 고를 카운터픽을 정하세요.
           </p>
-          {/* useSearchParams 는 정적 export 에서 Suspense 경계가 필요하다 */}
-          <Suspense>
-            <OpenOpponentFromQuery onOpen={setSelectedOpponentId} />
-          </Suspense>
           <FilterBar
             selectedPosition={selectedPosition}
             onPositionChange={handlePositionChange}
@@ -146,12 +145,20 @@ export function SetupPageClient() {
 
       <AppVersion />
 
+      {/* 탭 밖에 둔다 — 탭 안이면 탭을 오갈 때마다 다시 마운트되어 선택 창이 또 열린다.
+          useSearchParams 는 정적 export 에서 Suspense 경계가 필요하다 */}
+      <Suspense>
+        <OpenOpponentFromQuery onOpen={setSelectedOpponentId} />
+      </Suspense>
+
       <CounterPickerDialog
         open={!!selectedOpponentId}
         onOpenChange={(open) => !open && setSelectedOpponentId(null)}
         opponent={selectedOpponent}
         currentCounterIds={
-          hasHydrated && selectedOpponentId ? (counters[selectedOpponentId] ?? []) : []
+          hasHydrated && selectedOpponentId
+            ? (counters[selectedOpponentId] ?? NO_COUNTERS)
+            : NO_COUNTERS
         }
         allChampions={champions ?? []}
         onSave={(ids) => {

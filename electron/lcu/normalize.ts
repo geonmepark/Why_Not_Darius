@@ -8,10 +8,11 @@ import type { DraftPart, DraftSlot, DraftState, Position } from './types';
  * 필드명은 실측 전 기준이다 — scripts/lcu-canary.ts 로 실제 클라이언트와 대조한다.
  */
 
+// 없어도 되는 필드(포지션)는 형식이 틀려도 그 값만 비운다 — 부가 정보 때문에 팀 전체(핵심)가 꺼지지 않게
 const cell = z.object({
   cellId: z.number(),
   championId: z.number(),
-  assignedPosition: z.string().optional(),
+  assignedPosition: z.string().optional().catch(undefined),
 });
 
 const schemas = {
@@ -117,8 +118,12 @@ function findMyAction(turns: Turn[], myCellId: number): DraftState['myAction'] {
   return null;
 }
 
-/** 진단 파일에 남기기 전에 소환사를 특정할 수 있는 값을 지운다 */
-const IDENTIFYING = /summoner|puuid|name|tagline|playerid|accountid|obfuscated/i;
+/**
+ * 진단 파일에 남기기 전에 지울 키. 소환사 식별값과, 사람을 찾아낼 수 있는 경기 번호(gameId),
+ * 챔프 선택 채팅방 접속 정보(chatDetails 의 jwt·password)까지 지운다.
+ */
+const IDENTIFYING =
+  /summoner|puuid|name|tagline|playerid|accountid|obfuscated|gameid|chat|jwt|token|password/i;
 
 export function redactIdentifiers(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactIdentifiers);

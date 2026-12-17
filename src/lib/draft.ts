@@ -32,7 +32,11 @@ export function splitOpponents(
   draft: DraftState,
   positionsByKey: Record<string, Position[]>,
 ): { lane: LaneOpponent[]; others: string[] } {
-  const picked = draft.enemies.filter((s) => s.championId !== null);
+  // 단일 챔피언 모드처럼 같은 챔피언이 여럿이면 카드는 하나만
+  const seen = new Set<string>();
+  const picked = draft.enemies.filter(
+    (s) => s.championId !== null && !seen.has(s.championId) && !!seen.add(s.championId),
+  );
   const mine = draft.myPosition;
   const lane: LaneOpponent[] = !mine
     ? []
