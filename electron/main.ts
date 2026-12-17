@@ -9,15 +9,18 @@ import {
   dialog,
   protocol,
   net,
+  screen,
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { autoUpdater } from 'electron-updater';
 import { LcuWatcher } from './lcu/watcher';
+import { normalizeDraft, redactIdentifiers } from './lcu/normalize';
 import { getCountersPath, isCountersFile, readCounters, writeCounters } from './storage/counters';
-import type { AutoUpdateStatus, CountersFile, CountersIoResult } from './api-types';
-import type { LcuChampSelectEvent, LcuSnapshot, LcuStatusEvent } from './lcu/types';
+import { readSettings, writeSettings } from './storage/settings';
+import type { AppSettings, AutoUpdateStatus, CountersFile, CountersIoResult } from './api-types';
+import type { DraftPart, DraftState, LcuSnapshot, LcuStatusEvent } from './lcu/types';
 
 /**
  * 앱 이름을 명시하지 않으면 dev 는 Electron 기본값을, 설치본은 빌드 설정값을 쓴다.
@@ -98,7 +101,9 @@ let watcher: LcuWatcher | null = null;
  * 워처는 창이 뜬 직후 연결되지만, 렌더러(Next 페이지)는 몇 초 뒤에야 리스너를 등록한다.
  * 그 사이 푸시된 이벤트는 유실되므로 마지막 상태를 들고 있다가 렌더러가 요청할 때 돌려준다.
  */
-const snapshot: LcuSnapshot = { status: 'disconnected', champSelect: null };
+const snapshot: LcuSnapshot = { status: 'disconnected', draft: null };
+
+let settings: AppSettings = { autoShow: true, alwaysOnTop: true, dockRight: false };
 
 const appIconPath = path.join(__dirname, '../public/icons/app-icon.png');
 
@@ -175,6 +180,108 @@ function createTray(): void {
   });
 }
 
+function publishDraft(draft: DraftState | null): void {
+  snapshot.draft = draft;
+  mainWindow?.webContents.send('lcu:draft', draft);
+}
+
+function getDiagnosticsDir(): string {
+  return path.join(app.getPath('userData'), 'data', 'diagnostics');
+}
+
+let lastDiagnosticsKey = '';
+
+/**
+ * 롤 패치로 LCU 형식이 바뀌어 일부를 못 읽었을 때, 고칠 수 있도록 원본을 남긴다.
+ * 세션 이벤트는 초당 여러 번 오므로 같은 고장은 챔프 선택 한 번에 한 번만 쓴다.
+ * 소환사를 특정할 수 있는 값은 지우고 저장한다 — 사용자가 이 파일을 그대로 보내도 된다.
+ */
+function recordDiagnostics(raw: unknown, degraded: DraftPart[]): void {
+  const key = degraded.join(',');
+  if (key === lastDiagnosticsKey) return;
+  lastDiagnosticsKey = key;
+  console.error('[lcu] 읽지 못한 필드 묶음:', key);
+  try {
+    const dir = getDiagnosticsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const report = {
+      recordedAt: new Date().toISOString(),
+      appVersion: readAppVersion(),
+      degraded,
+      session: redactIdentifiers(raw),
+    };
+    fs.writeFileSync(
+      path.join(dir, 'lcu-session-latest.json'),
+      `${JSON.stringify(report, null, 2)}\n`,
+      'utf-8',
+    );
+  } catch (err) {
+    console.error('[lcu] 진단 파일 저장 실패', err);
+  }
+}
+
+const DOCK_WIDTH = 320;
+const DOCK_HEIGHT = 700;
+
+/** 챔프 선택에 들어오기 전 창 상태 — 끝나면 그대로 되돌린다 */
+let beforeChampSelect: {
+  bounds: Electron.Rectangle;
+  alwaysOnTop: boolean;
+  shown: 'hidden' | 'minimized' | null; // 우리가 띄웠으면 원래 상태, 아니면 null
+  docked: boolean;
+} | null = null;
+
+function enterChampSelect(): void {
+  if (!mainWindow || beforeChampSelect) return;
+  const win = mainWindow;
+  const prev = !win.isVisible() ? 'hidden' : win.isMinimized() ? 'minimized' : null;
+  beforeChampSelect = {
+    bounds: win.getBounds(),
+    alwaysOnTop: win.isAlwaysOnTop(),
+    shown: settings.autoShow ? prev : null,
+    docked: settings.dockRight,
+  };
+
+  if (settings.dockRight) {
+    const area = screen.getDisplayMatching(beforeChampSelect.bounds).workArea;
+    const height = Math.min(DOCK_HEIGHT, area.height);
+    win.setBounds({
+      x: area.x + area.width - DOCK_WIDTH,
+      y: area.y + Math.round((area.height - height) / 2),
+      width: DOCK_WIDTH,
+      height,
+    });
+  }
+  if (settings.alwaysOnTop) win.setAlwaysOnTop(true);
+  // 롤 클라이언트의 포커스(채팅 입력 등)를 뺏지 않는다
+  if (beforeChampSelect.shown === 'hidden') win.showInactive();
+  if (beforeChampSelect.shown === 'minimized') win.restore();
+}
+
+function exitChampSelect(): void {
+  if (!mainWindow || !beforeChampSelect) return;
+  const prev = beforeChampSelect;
+  beforeChampSelect = null;
+  mainWindow.setAlwaysOnTop(prev.alwaysOnTop);
+  if (prev.docked) mainWindow.setBounds(prev.bounds);
+  if (prev.shown === 'hidden') mainWindow.hide();
+  if (prev.shown === 'minimized') mainWindow.minimize();
+}
+
+function registerSettingsIpc(): void {
+  ipcMain.handle('settings:get', (): AppSettings => settings);
+  ipcMain.handle('settings:set', (_e, patch: unknown): AppSettings => {
+    // 실패하면 invoke 가 reject 되어 렌더러가 저장 실패를 알린다
+    settings = writeSettings(settings, patch);
+    return settings;
+  });
+  ipcMain.handle('diagnostics:reveal', async (): Promise<void> => {
+    const dir = getDiagnosticsDir();
+    if (fs.existsSync(dir)) await shell.openPath(dir);
+    else shell.showItemInFolder(getCountersPath());
+  });
+}
+
 function startWatcher(): void {
   watcher = new LcuWatcher((event) => {
     switch (event.type) {
@@ -187,27 +294,25 @@ function startWatcher(): void {
 
       case 'disconnected': {
         snapshot.status = 'disconnected';
-        snapshot.champSelect = null;
+        snapshot.draft = null;
         const payload: LcuStatusEvent = { status: 'disconnected' };
         mainWindow?.webContents.send('lcu:status', payload);
+        exitChampSelect();
         break;
       }
 
       case 'champ-select': {
-        const payload: LcuChampSelectEvent = {
-          theirTeam: event.session.theirTeam,
-          phase: event.session.timer?.phase ?? '',
-        };
-        snapshot.champSelect = payload;
-        mainWindow?.webContents.send('lcu:champ-select', payload);
+        const draft = normalizeDraft(event.session);
+        if (draft.degraded.length > 0) recordDiagnostics(event.session, draft.degraded);
+        publishDraft(draft);
+        enterChampSelect();
         break;
       }
 
       case 'champ-select-end': {
-        // 빈 팀을 보내 렌더러가 픽 화면을 내리게 한다 (새 IPC 채널 없이 기존 경로 재사용)
-        snapshot.champSelect = null;
-        const payload: LcuChampSelectEvent = { theirTeam: [], phase: '' };
-        mainWindow?.webContents.send('lcu:champ-select', payload);
+        publishDraft(null);
+        lastDiagnosticsKey = '';
+        exitChampSelect();
         break;
       }
 
@@ -334,6 +439,8 @@ if (hasInstanceLock) {
     ipcMain.handle('app:get-version', (): string => readAppVersion());
     ipcMain.handle('app:get-update-status', (): AutoUpdateStatus => updateStatus);
     registerCountersIpc();
+    settings = readSettings();
+    registerSettingsIpc();
 
     app.dock?.setIcon(appIconPath);
     createWindow();

@@ -14,7 +14,9 @@
     "electron:build:main": "tsc --project tsconfig.electron.json",
     "electron:build": "yarn electron:build:next && yarn electron:build:main && electron-builder",
     "electron:pack": "yarn electron:build:next && yarn electron:build:main && electron-builder --dir",
-    "gen-icon": "node scripts/gen-icon.mjs"
+    "gen-icon": "node scripts/gen-icon.mjs",
+    "lcu:canary": "tsx scripts/lcu-canary.ts",
+    "verify:draft": "tsx scripts/verify-draft-logic.ts"
   },
   "build": {
     "appId": "com.whynotdari.app",

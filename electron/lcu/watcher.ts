@@ -2,12 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { resolveLeagueInstallDir, resolveLeagueLockfilePath } from './resolve-lockfile';
-import type { LcuCredentials, LcuChampSelectSession } from './types';
+import { authHeader, readCredentials } from './rest';
+import type { LcuCredentials } from './types';
 
 type WatcherEvent =
   | { type: 'connected'; credentials: LcuCredentials }
   | { type: 'disconnected' }
-  | { type: 'champ-select'; session: LcuChampSelectSession }
+  /** 세션 원본 — 형식 검증과 정리는 normalizeDraft 가 한다 */
+  | { type: 'champ-select'; session: unknown }
   | { type: 'champ-select-end' }
   | { type: 'error'; message: string };
 
@@ -87,9 +89,7 @@ export class LcuWatcher {
         return;
       }
       try {
-        const content = fs.readFileSync(lockfilePath, 'utf-8');
-        const credentials = this.parseLockfile(content);
-        this.connectWs(credentials);
+        this.connectWs(readCredentials(lockfilePath));
       } catch (err) {
         this.emit({ type: 'error', message: String(err) });
       }
@@ -101,24 +101,12 @@ export class LcuWatcher {
     }
   }
 
-  private parseLockfile(content: string): LcuCredentials {
-    const parts = content.trim().split(':');
-    return {
-      port: parseInt(parts[2], 10),
-      password: parts[3],
-      protocol: parts[4] as 'https' | 'http',
-    };
-  }
-
   private connectWs(credentials: LcuCredentials): void {
     this.disconnectWs();
     this.emit({ type: 'disconnected' }); // 연결 시도 전 상태 초기화
 
-    const { port, password } = credentials;
-    const auth = Buffer.from(`riot:${password}`).toString('base64');
-
-    this.ws = new WebSocket(`wss://127.0.0.1:${port}/`, {
-      headers: { Authorization: `Basic ${auth}` },
+    this.ws = new WebSocket(`wss://127.0.0.1:${credentials.port}/`, {
+      headers: { Authorization: authHeader(credentials.password) },
       rejectUnauthorized: false, // LCU 자체 서명 인증서
     });
 
@@ -131,7 +119,7 @@ export class LcuWatcher {
       try {
         const msg = JSON.parse(raw.toString()) as unknown[];
         if (msg[0] === 8 && msg[1] === CHAMP_SELECT_EVENT) {
-          const payload = msg[2] as { data: LcuChampSelectSession | null; eventType?: string };
+          const payload = msg[2] as { data?: unknown; eventType?: string };
           // 픽이 끝나면 Delete 와 함께 data 가 비어 온다. 그대로 넘기면 받는 쪽에서 throw 가
           // 나고 아래 catch 에 묻혀, 게임 중에도 마지막 픽 화면이 남는다.
           if (payload.eventType === 'Delete' || !payload.data) {
@@ -140,8 +128,9 @@ export class LcuWatcher {
             this.emit({ type: 'champ-select', session: payload.data });
           }
         }
-      } catch {
-        // 파싱 실패 무시
+      } catch (err) {
+        // 한 메시지가 깨져도 연결은 유지한다 — 원인 추적용으로만 남긴다
+        this.emit({ type: 'error', message: `LCU 메시지 해석 실패: ${String(err)}` });
       }
     });
 

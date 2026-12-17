@@ -1,10 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AppSettings,
   AutoUpdateStatus,
   CountersFile,
   CountersIoResult,
+  DraftState,
   ElectronApi,
-  LcuChampSelectEvent,
   LcuSnapshot,
   LcuStatusEvent,
 } from './api-types';
@@ -16,10 +17,10 @@ contextBridge.exposeInMainWorld('electronApi', {
     return () => ipcRenderer.removeListener('lcu:status', listener);
   },
 
-  onLcuChampSelect: (cb: (event: LcuChampSelectEvent) => void) => {
-    const listener = (_: Electron.IpcRendererEvent, event: LcuChampSelectEvent) => cb(event);
-    ipcRenderer.on('lcu:champ-select', listener);
-    return () => ipcRenderer.removeListener('lcu:champ-select', listener);
+  onLcuDraft: (cb: (draft: DraftState | null) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, draft: DraftState | null) => cb(draft);
+    ipcRenderer.on('lcu:draft', listener);
+    return () => ipcRenderer.removeListener('lcu:draft', listener);
   },
 
   getSnapshot: (): Promise<LcuSnapshot> => ipcRenderer.invoke('lcu:get-snapshot'),
@@ -40,4 +41,9 @@ contextBridge.exposeInMainWorld('electronApi', {
     ipcRenderer.on('app:update-status', listener);
     return () => ipcRenderer.removeListener('app:update-status', listener);
   },
+
+  getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch: Partial<AppSettings>): Promise<AppSettings> =>
+    ipcRenderer.invoke('settings:set', patch),
+  revealDiagnostics: (): Promise<void> => ipcRenderer.invoke('diagnostics:reveal'),
 } satisfies ElectronApi);

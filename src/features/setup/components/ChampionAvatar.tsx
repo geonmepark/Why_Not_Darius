@@ -6,6 +6,7 @@ import type { Champion } from '@/types/champion';
 import { cn } from '@/lib/utils';
 
 const SIZE_MAP = {
+  xs: 20,
   sm: 32,
   md: 48,
   lg: 64,
