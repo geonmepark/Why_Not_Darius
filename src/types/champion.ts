@@ -8,6 +8,8 @@ export interface DDragonChampionData {
   name: string;
   tags: string[];
   image: DDragonChampionImage;
+  /** 0–10 공격·방어·마법·난이도 — 조합(AP/AD 편중) 판단에 쓴다 */
+  info: { attack: number; defense: number; magic: number; difficulty: number };
 }
 
 export interface DDragonChampionResponse {
@@ -34,6 +36,8 @@ export interface Champion {
   tags: string[];
   imageUrl: string;
   positions: Position[];
+  /** DDragon info 중 조합 판단에 쓰는 값 (0–10) */
+  info: { attack: number; magic: number };
 }
 
 // opponentChampionId → counterChampionIds (최대 3개)

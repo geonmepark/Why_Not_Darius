@@ -16,7 +16,7 @@
     "electron:pack": "yarn electron:build:next && yarn electron:build:main && electron-builder --dir",
     "gen-icon": "node scripts/gen-icon.mjs",
     "lcu:canary": "tsx scripts/lcu-canary.ts",
-    "verify": "tsx scripts/verify-counters-logic.ts && tsx scripts/verify-draft-logic.ts && tsx scripts/verify-profile-logic.ts",
+    "verify": "tsx scripts/verify-counters-logic.ts && tsx scripts/verify-draft-logic.ts && tsx scripts/verify-profile-logic.ts && tsx scripts/verify-recommend-logic.ts",
     "verify:draft": "tsx scripts/verify-draft-logic.ts"
   },
   "build": {

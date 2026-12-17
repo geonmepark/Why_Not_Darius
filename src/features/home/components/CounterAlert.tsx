@@ -1,53 +1,56 @@
 'use client';
 
-import { useMemo } from 'react';
 import Link from 'next/link';
 import { ChevronRight, Plus } from 'lucide-react';
 import { useLcuStore } from '@/store/lcu';
-import { useCounterStore } from '@/store/counter';
-import { useChampionMap } from '@/hooks/useChampions';
+import { useChampionByKey } from '@/hooks/useChampions';
 import { ChampionAvatar } from '@/features/setup/components/ChampionAvatar';
-import { AVAILABILITY_LABEL, rankCounters, splitOpponents, type LaneOpponent } from '@/lib/draft';
+import { AVAILABILITY_LABEL, rankCounters, type LaneOpponent } from '@/lib/draft';
 import type { Champion } from '@/types/champion';
 import type { DraftState } from '../../../../electron/lcu/types';
 import { cn } from '@/lib/utils';
 
-export function CounterAlert({ championByKey }: { championByKey: Record<string, Champion> }) {
+export function CounterAlert({
+  lane,
+  others,
+  foldOthers,
+  poolKeys,
+  counterKeysOf,
+}: {
+  lane: LaneOpponent[];
+  others: string[];
+  /** 맞라인이 있거나 내 포지션을 알면 나머지 상대는 접는다 */
+  foldOthers: boolean;
+  /** 내 챔프 폭 — 카운터 중 내 주력에 "주력" 표시 */
+  poolKeys: Set<string>;
+  /** 상대 LCU 키 → 내가 정한 카운터의 LCU 키 (순위 순) */
+  counterKeysOf: (key: string) => string[];
+}) {
   const draft = useLcuStore((s) => s.draft);
-  const counters = useCounterStore((s) => s.counters);
-  const championById = useChampionMap();
-
-  const positionsByKey = useMemo(
-    () => Object.fromEntries(Object.entries(championByKey).map(([key, c]) => [key, c.positions])),
-    [championByKey],
-  );
+  const { byKey } = useChampionByKey();
 
   if (!draft) return null;
-  const { lane, others } = splitOpponents(draft, positionsByKey);
-
   if (lane.length === 0 && others.length === 0) {
     return (
       <div className="text-center text-zinc-500 py-8 text-sm">상대 챔피언 픽을 기다리는 중...</div>
     );
   }
 
-  // 맞라인을 모르면(내 포지션 없음·후보 없음) 지금까지처럼 상대 전원을 펼친다
   const featured: LaneOpponent[] =
-    lane.length > 0 ? lane : others.map((key) => ({ key, estimated: false }));
-  const folded = lane.length > 0 ? others : [];
+    lane.length > 0 ? lane : foldOthers ? [] : others.map((key) => ({ key, estimated: false }));
+  const folded = lane.length > 0 || foldOthers ? others : [];
 
   const card = (o: LaneOpponent, isLane: boolean) => {
-    const opponent = championByKey[o.key];
+    const opponent = byKey[o.key];
     if (!opponent) return null;
-    // LCU 키("266") ↔ 카운터 저장 키(DDragon id "Aatrox")를 여기서 잇는다
-    const counterKeys = (counters[opponent.id] ?? []).flatMap((id) => championById[id]?.key ?? []);
     return (
       <OpponentCard
         key={o.key}
         opponent={opponent}
         label={isLane ? (o.estimated ? '맞라인 · 추정' : '맞라인') : '상대 픽'}
-        counterKeys={counterKeys}
-        championByKey={championByKey}
+        counterKeys={counterKeysOf(o.key)}
+        championByKey={byKey}
+        poolKeys={poolKeys}
         draft={draft}
       />
     );
@@ -60,13 +63,13 @@ export function CounterAlert({ championByKey }: { championByKey: Record<string, 
         <details className="group rounded-xl border border-zinc-800 px-4 py-3">
           <summary className="flex cursor-pointer list-none items-center gap-2 text-sm text-zinc-400">
             <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
-            다른 상대 {folded.length}명
+            {lane.length > 0 ? '다른 상대' : '상대 픽'} {folded.length}명
             {folded.map(
               (key) =>
-                championByKey[key] && (
+                byKey[key] && (
                   <ChampionAvatar
                     key={key}
-                    champion={championByKey[key]}
+                    champion={byKey[key]}
                     size="xs"
                     className="rounded-sm"
                   />
@@ -87,12 +90,14 @@ function OpponentCard({
   label,
   counterKeys,
   championByKey,
+  poolKeys,
   draft,
 }: {
   opponent: Champion;
   label: string;
   counterKeys: string[];
   championByKey: Record<string, Champion>;
+  poolKeys: Set<string>;
   draft: DraftState;
 }) {
   const { options, best } = rankCounters(counterKeys, draft);
@@ -152,6 +157,9 @@ function OpponentCard({
                     )}
                   </div>
                   <span className="text-xs text-zinc-300">{c.name}</span>
+                  {poolKeys.has(o.key) && o.status === 'ok' && (
+                    <span className="rounded bg-zinc-700 px-1 text-[10px] text-zinc-200">주력</span>
+                  )}
                   {o.status !== 'ok' ? (
                     <span className="text-[11px] text-red-400">{AVAILABILITY_LABEL[o.status]}</span>
                   ) : (

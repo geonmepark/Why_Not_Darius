@@ -10,7 +10,7 @@ import { AppVersion } from '@/components/common/AppVersion';
 import { useChampions } from '@/hooks/useChampions';
 import type { Champion } from '@/types/champion';
 import { LcuStatusBadge } from './LcuStatusBadge';
-import { CounterAlert } from './CounterAlert';
+import { ChampSelectView } from './ChampSelectView';
 import { UpdateBanner } from './UpdateBanner';
 import { DraftHeader } from './DraftHeader';
 import { LcuDegradedBanner } from './LcuDegradedBanner';
@@ -68,7 +68,7 @@ export function HomePageClient() {
               : '챔피언 정보를 불러오는 중...'}
           </p>
         ) : (
-          <CounterAlert championByKey={championByKey} />
+          <ChampSelectView />
         )}
       </main>
 
