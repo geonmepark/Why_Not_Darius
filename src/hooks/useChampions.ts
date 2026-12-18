@@ -54,3 +54,18 @@ export function useChampionMap(): Record<string, Champion> {
     return Object.fromEntries(champions.map((c) => [c.id, c]));
   }, [champions]);
 }
+
+/** LCU 숫자 키("266") → 챔피언, 그리고 키 → 주 포지션 목록 */
+export function useChampionByKey(): {
+  byKey: Record<string, Champion>;
+  positionsByKey: Record<string, Champion['positions']>;
+} {
+  const { data: champions } = useChampions();
+  return useMemo(() => {
+    const list = champions ?? [];
+    return {
+      byKey: Object.fromEntries(list.map((c) => [c.key, c])),
+      positionsByKey: Object.fromEntries(list.map((c) => [c.key, c.positions])),
+    };
+  }, [champions]);
+}

@@ -49,5 +49,7 @@ export async function fetchChampions(version: string): Promise<Omit<Champion, 'p
     name: c.name,
     tags: c.tags,
     imageUrl: `${DDRAGON_BASE}/cdn/${version}/img/champion/${c.id}.png`,
+    // DDragon 형식이 바뀌어 info 가 없어도 조합 보정만 중립이 되도록 5 로 둔다
+    info: { attack: c.info?.attack ?? 5, magic: c.info?.magic ?? 5 },
   }));
 }

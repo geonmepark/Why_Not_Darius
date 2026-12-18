@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useChampions, useChampionMap } from '@/hooks/useChampions';
@@ -11,10 +12,16 @@ import { FilterBar } from './FilterBar';
 import { ChampionGrid } from './ChampionGrid';
 import { CounterPickerDialog } from './CounterPickerDialog';
 import { CounterIoButtons } from './CounterIoButtons';
+import { AppSettingsPanel } from './AppSettingsPanel';
+import { ChampionPoolPanel } from './ChampionPoolPanel';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AppVersion } from '@/components/common/AppVersion';
 
 // 서버 렌더에선 false, 클라이언트에선 true — 구독할 외부 상태는 없다
 const noopSubscribe = () => () => {};
+
+// 다이얼로그는 이 배열이 바뀔 때 고르던 목록을 초기화한다 — 매 렌더 새 [] 를 넘기면 선택이 날아간다
+const NO_COUNTERS: string[] = [];
 
 export function SetupPageClient() {
   const { data: champions, isLoading, isError } = useChampions();
@@ -91,40 +98,75 @@ export function SetupPageClient() {
           </Link>
         </Button>
         <div className="flex-1">
-          <h1 className="text-2xl font-bold text-zinc-100 mb-1">카운터 픽 설정</h1>
+          <h1 className="text-2xl font-bold text-zinc-100 mb-1">설정</h1>
           <p className="text-sm text-zinc-400">
-            챔피언을 클릭해서 해당 챔피언을 상대할 때 선호하는 카운터픽을 설정하세요. (최대 3개)
+            상대 챔피언별 카운터픽(최대 3개)과 챔프 선택 중 창 동작을 정해요.
           </p>
         </div>
         <CounterIoButtons />
       </div>
 
-      <FilterBar
-        selectedPosition={selectedPosition}
-        onPositionChange={handlePositionChange}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        selectedTags={selectedTags}
-        onTagToggle={handleTagToggle}
-        availableTags={availableTags}
-      />
+      <Tabs defaultValue="counters" className="gap-6">
+        <TabsList className="w-full bg-zinc-800 h-10">
+          <TabsTrigger value="counters" className="flex-1 text-sm">
+            카운터
+          </TabsTrigger>
+          <TabsTrigger value="pool" className="flex-1 text-sm">
+            내 챔프 폭
+          </TabsTrigger>
+          <TabsTrigger value="app" className="flex-1 text-sm">
+            앱 설정
+          </TabsTrigger>
+        </TabsList>
 
-      <ChampionGrid
-        champions={filteredChampions}
-        counters={hasHydrated ? counters : {}}
-        championMap={championMap}
-        onSelectChampion={setSelectedOpponentId}
-        isLoading={isLoading}
-      />
+        <TabsContent value="pool">
+          <ChampionPoolPanel />
+        </TabsContent>
+
+        <TabsContent value="app">
+          <AppSettingsPanel />
+        </TabsContent>
+
+        <TabsContent value="counters" className="flex flex-col gap-6">
+          <p className="text-sm text-zinc-400">
+            챔피언을 클릭해서 그 챔피언을 상대할 때 고를 카운터픽을 정하세요.
+          </p>
+          <FilterBar
+            selectedPosition={selectedPosition}
+            onPositionChange={handlePositionChange}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            selectedTags={selectedTags}
+            onTagToggle={handleTagToggle}
+            availableTags={availableTags}
+          />
+
+          <ChampionGrid
+            champions={filteredChampions}
+            counters={hasHydrated ? counters : {}}
+            championMap={championMap}
+            onSelectChampion={setSelectedOpponentId}
+            isLoading={isLoading}
+          />
+        </TabsContent>
+      </Tabs>
 
       <AppVersion />
+
+      {/* 탭 밖에 둔다 — 탭 안이면 탭을 오갈 때마다 다시 마운트되어 선택 창이 또 열린다.
+          useSearchParams 는 정적 export 에서 Suspense 경계가 필요하다 */}
+      <Suspense>
+        <OpenOpponentFromQuery onOpen={setSelectedOpponentId} />
+      </Suspense>
 
       <CounterPickerDialog
         open={!!selectedOpponentId}
         onOpenChange={(open) => !open && setSelectedOpponentId(null)}
         opponent={selectedOpponent}
         currentCounterIds={
-          hasHydrated && selectedOpponentId ? (counters[selectedOpponentId] ?? []) : []
+          hasHydrated && selectedOpponentId
+            ? (counters[selectedOpponentId] ?? NO_COUNTERS)
+            : NO_COUNTERS
         }
         allChampions={champions ?? []}
         onSave={(ids) => {
@@ -133,4 +175,13 @@ export function SetupPageClient() {
       />
     </div>
   );
+}
+
+/** 홈의 "카운터 등록하기"는 ?opponent=<DDragon id> 로 들어온다 — 그 상대의 선택 창을 바로 연다 */
+function OpenOpponentFromQuery({ onOpen }: { onOpen: (id: string) => void }) {
+  const opponentId = useSearchParams().get('opponent');
+  useEffect(() => {
+    if (opponentId) onOpen(opponentId);
+  }, [opponentId, onOpen]);
+  return null;
 }

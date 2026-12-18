@@ -9,15 +9,37 @@ import {
   dialog,
   protocol,
   net,
+  screen,
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { autoUpdater } from 'electron-updater';
 import { LcuWatcher } from './lcu/watcher';
+import { normalizeDraft, redactIdentifiers } from './lcu/normalize';
+import { carryOver, normalizeProfile } from './lcu/profile';
+import { lcuGet } from './lcu/rest';
+import { readPool, writePool } from './storage/pool';
+import { readMatchups, writeMatchups } from './storage/matchups';
+import { capturePending, emptyMatchups, resolvePending } from './lcu/matchups';
 import { getCountersPath, isCountersFile, readCounters, writeCounters } from './storage/counters';
-import type { AutoUpdateStatus, CountersFile, CountersIoResult } from './api-types';
-import type { LcuChampSelectEvent, LcuSnapshot, LcuStatusEvent } from './lcu/types';
+import { readSettings, writeSettings } from './storage/settings';
+import type {
+  AppSettings,
+  AutoUpdateStatus,
+  CountersFile,
+  CountersIoResult,
+  MatchupsFile,
+  PlayerData,
+  PoolFile,
+} from './api-types';
+import type {
+  DraftState,
+  LcuCredentials,
+  LcuSnapshot,
+  LcuStatusEvent,
+  ProfilePart,
+} from './lcu/types';
 
 /**
  * 앱 이름을 명시하지 않으면 dev 는 Electron 기본값을, 설치본은 빌드 설정값을 쓴다.
@@ -98,7 +120,26 @@ let watcher: LcuWatcher | null = null;
  * 워처는 창이 뜬 직후 연결되지만, 렌더러(Next 페이지)는 몇 초 뒤에야 리스너를 등록한다.
  * 그 사이 푸시된 이벤트는 유실되므로 마지막 상태를 들고 있다가 렌더러가 요청할 때 돌려준다.
  */
-const snapshot: LcuSnapshot = { status: 'disconnected', champSelect: null };
+const snapshot: LcuSnapshot = { status: 'disconnected', draft: null };
+
+let settings: AppSettings = { autoShow: true, alwaysOnTop: true, dockRight: false };
+
+/** 연결된 동안의 LCU 자격증명 — REST 조회에 쓴다 */
+let credentials: LcuCredentials | null = null;
+let player: PlayerData = { profile: null, matchups: [] };
+let pool: PoolFile = { version: 1, pinned: {}, excluded: [] };
+let matchups: MatchupsFile = emptyMatchups();
+
+/** 기록이 바뀌었을 때만 쓴다. 쓰기 실패는 기록 하나를 잃는 것 — 앱은 계속 돈다 */
+function saveMatchups(next: MatchupsFile): void {
+  matchups = next;
+  player = { ...player, matchups: next.games };
+  try {
+    writeMatchups(next);
+  } catch (err) {
+    console.error('[matchups] 저장 실패', err);
+  }
+}
 
 const appIconPath = path.join(__dirname, '../public/icons/app-icon.png');
 
@@ -175,10 +216,185 @@ function createTray(): void {
   });
 }
 
+function publishDraft(draft: DraftState | null): void {
+  snapshot.draft = draft;
+  mainWindow?.webContents.send('lcu:draft', draft);
+}
+
+function getDiagnosticsDir(): string {
+  return path.join(app.getPath('userData'), 'data', 'diagnostics');
+}
+
+const lastDiagnosticsKey: Record<string, string> = {};
+
+/**
+ * 롤 패치로 LCU 형식이 바뀌어 일부를 못 읽었을 때, 고칠 수 있도록 원본을 남긴다.
+ * 세션 이벤트는 초당 여러 번 오므로 같은 고장은 챔프 선택 한 번에 한 번만 쓴다.
+ * 소환사를 특정할 수 있는 값은 지우고 저장한다 — 사용자가 이 파일을 그대로 보내도 된다.
+ */
+function recordDiagnostics(
+  name: 'lcu-session' | 'lcu-profile',
+  raw: unknown,
+  degraded: string[],
+): void {
+  const key = degraded.join(',');
+  if (key === lastDiagnosticsKey[name]) return;
+  lastDiagnosticsKey[name] = key;
+  console.error(`[lcu] ${name} 읽지 못한 묶음:`, key);
+  try {
+    const dir = getDiagnosticsDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const report = {
+      recordedAt: new Date().toISOString(),
+      appVersion: readAppVersion(),
+      degraded,
+      response: redactIdentifiers(raw),
+    };
+    fs.writeFileSync(
+      path.join(dir, `${name}-latest.json`),
+      `${JSON.stringify(report, null, 2)}\n`,
+      'utf-8',
+    );
+  } catch (err) {
+    console.error('[lcu] 진단 파일 저장 실패', err);
+  }
+}
+
+const DOCK_WIDTH = 320;
+const DOCK_HEIGHT = 700;
+
+/** 챔프 선택에 들어오기 전 창 상태 — 끝나면 그대로 되돌린다 */
+let beforeChampSelect: {
+  bounds: Electron.Rectangle;
+  alwaysOnTop: boolean;
+  shown: 'hidden' | 'minimized' | null; // 우리가 띄웠으면 원래 상태, 아니면 null
+  docked: boolean;
+} | null = null;
+
+function enterChampSelect(): void {
+  if (!mainWindow || beforeChampSelect) return;
+  const win = mainWindow;
+  const prev = !win.isVisible() ? 'hidden' : win.isMinimized() ? 'minimized' : null;
+  beforeChampSelect = {
+    bounds: win.getBounds(),
+    alwaysOnTop: win.isAlwaysOnTop(),
+    shown: settings.autoShow ? prev : null,
+    docked: settings.dockRight,
+  };
+
+  if (settings.dockRight) {
+    const area = screen.getDisplayMatching(beforeChampSelect.bounds).workArea;
+    const height = Math.min(DOCK_HEIGHT, area.height);
+    win.setBounds({
+      x: area.x + area.width - DOCK_WIDTH,
+      y: area.y + Math.round((area.height - height) / 2),
+      width: DOCK_WIDTH,
+      height,
+    });
+  }
+  if (settings.alwaysOnTop) win.setAlwaysOnTop(true);
+  // 롤 클라이언트의 포커스(채팅 입력 등)를 뺏지 않는다. restore() 는 창을 활성화하므로 쓰지 않는다
+  if (beforeChampSelect.shown) win.showInactive();
+}
+
+function exitChampSelect(): void {
+  if (!mainWindow || !beforeChampSelect) return;
+  const prev = beforeChampSelect;
+  beforeChampSelect = null;
+  mainWindow.setAlwaysOnTop(prev.alwaysOnTop);
+  if (prev.docked) mainWindow.setBounds(prev.bounds);
+  if (prev.shown === 'hidden') mainWindow.hide();
+  if (prev.shown === 'minimized') mainWindow.minimize();
+}
+
+function publishPlayer(): void {
+  mainWindow?.webContents.send('player:data', player);
+}
+
+/** 진단용으로 목록 앞부분만 남긴다 — 전적 전체를 파일로 남기지 않는다 */
+const head = (v: unknown) => (Array.isArray(v) ? v.slice(0, 2) : v);
+
+/**
+ * 숙련도·최근 전적·보유 챔피언을 읽는다. 연결 직후엔 LCU 가 덜 떠서 전부 실패할 수 있어
+ * 전부 실패면 15초 간격으로 두 번 더 시도한다. 일부만 실패하면 그 표시만 숨긴다.
+ */
+async function refreshProfile(attempt = 0): Promise<void> {
+  const creds = credentials;
+  if (!creds) return;
+  const [mastery, history, owned] = await Promise.all([
+    lcuGet(creds, '/lol-champion-mastery/v1/local-player/champion-mastery'),
+    lcuGet(
+      creds,
+      '/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=49',
+    ),
+    lcuGet(creds, '/lol-champions/v1/owned-champions-minimal'),
+  ]);
+  if (credentials !== creds) return; // 그 사이 끊겼거나 다시 연결됨
+  const body = (r: Awaited<ReturnType<typeof lcuGet>>) =>
+    r.ok && r.status === 200 ? r.body : undefined;
+  const responses = { mastery: body(mastery), history: body(history), owned: body(owned) };
+  const fresh = normalizeProfile(responses);
+
+  if (fresh.degraded.length === 3 && attempt < 2 && !player.profile) {
+    setTimeout(() => void refreshProfile(attempt + 1), 15_000);
+    return;
+  }
+  const unanswered = (Object.keys(responses) as ProfilePart[]).filter(
+    (part) => responses[part] === undefined,
+  );
+  const profile = carryOver(player.profile, fresh, unanswered);
+  // 진단 파일은 응답은 왔는데 형식이 틀린 묶음만 — 일시 오류는 남기지 않는다
+  const formatBroken = profile.degraded.filter((part) => !unanswered.includes(part));
+  if (formatBroken.length > 0) {
+    const h = responses.history as { games?: { games?: unknown } } | undefined;
+    recordDiagnostics(
+      'lcu-profile',
+      {
+        mastery: head(responses.mastery),
+        history: h?.games?.games ? head(h.games.games) : responses.history,
+        owned: head(responses.owned),
+      },
+      formatBroken,
+    );
+  }
+  player = { ...player, profile };
+  // 전적을 제대로 읽었을 때만 대기 기록의 승패를 찾는다
+  if (!profile.degraded.includes('history')) {
+    const resolved = resolvePending(matchups, profile.games, Date.now());
+    if (resolved.changed) saveMatchups(resolved.file);
+  }
+  publishPlayer();
+}
+
+function registerPlayerIpc(): void {
+  ipcMain.handle('player:get', (): PlayerData => player);
+  ipcMain.handle('pool:get', (): PoolFile => pool);
+  ipcMain.handle('pool:set', (_e, raw: unknown): PoolFile => {
+    pool = writePool(raw);
+    return pool;
+  });
+}
+
+function registerSettingsIpc(): void {
+  ipcMain.handle('settings:get', (): AppSettings => settings);
+  ipcMain.handle('settings:set', (_e, patch: unknown): AppSettings => {
+    // 실패하면 invoke 가 reject 되어 렌더러가 저장 실패를 알린다
+    settings = writeSettings(settings, patch);
+    return settings;
+  });
+  ipcMain.handle('diagnostics:reveal', async (): Promise<void> => {
+    const dir = getDiagnosticsDir();
+    if (fs.existsSync(dir)) await shell.openPath(dir);
+    else shell.showItemInFolder(getCountersPath());
+  });
+}
+
 function startWatcher(): void {
   watcher = new LcuWatcher((event) => {
     switch (event.type) {
       case 'connected': {
+        credentials = event.credentials;
+        setTimeout(() => void refreshProfile(), 3_000);
         snapshot.status = 'connected';
         const payload: LcuStatusEvent = { status: 'connected' };
         mainWindow?.webContents.send('lcu:status', payload);
@@ -186,28 +402,43 @@ function startWatcher(): void {
       }
 
       case 'disconnected': {
+        credentials = null;
         snapshot.status = 'disconnected';
-        snapshot.champSelect = null;
+        snapshot.draft = null;
         const payload: LcuStatusEvent = { status: 'disconnected' };
         mainWindow?.webContents.send('lcu:status', payload);
+        exitChampSelect();
         break;
       }
 
       case 'champ-select': {
-        const payload: LcuChampSelectEvent = {
-          theirTeam: event.session.theirTeam,
-          phase: event.session.timer?.phase ?? '',
-        };
-        snapshot.champSelect = payload;
-        mainWindow?.webContents.send('lcu:champ-select', payload);
+        const draft = normalizeDraft(event.session);
+        if (draft.degraded.length > 0)
+          recordDiagnostics('lcu-session', event.session, draft.degraded);
+        publishDraft(draft);
+        enterChampSelect();
         break;
       }
 
       case 'champ-select-end': {
-        // 빈 팀을 보내 렌더러가 픽 화면을 내리게 한다 (새 IPC 채널 없이 기존 경로 재사용)
-        snapshot.champSelect = null;
-        const payload: LcuChampSelectEvent = { theirTeam: [], phase: '' };
-        mainWindow?.webContents.send('lcu:champ-select', payload);
+        // 내 픽이 확정된 채로 끝났으면 게임 후 승패를 붙일 대기 기록으로 남긴다
+        const pending = capturePending(snapshot.draft, Date.now());
+        if (pending) saveMatchups({ ...matchups, pending });
+        publishDraft(null);
+        lastDiagnosticsKey['lcu-session'] = '';
+        exitChampSelect();
+        break;
+      }
+
+      case 'gameflow': {
+        // 전적 반영이 늦을 수 있어 조금 뒤 한 번, 1분 뒤 한 번 더 읽는다
+        if (event.phase === 'EndOfGame') {
+          setTimeout(() => void refreshProfile(), 5_000);
+          setTimeout(() => void refreshProfile(), 60_000);
+        }
+        // 새 챔프 선택 직전에도 읽는다 — 앞 판의 대기 기록을 이번 판이 덮기 전에 확정하고,
+        // 선픽 추천이 쓸 보유 챔피언·전적도 최신으로
+        if (event.phase === 'ChampSelect') void refreshProfile();
         break;
       }
 
@@ -334,6 +565,12 @@ if (hasInstanceLock) {
     ipcMain.handle('app:get-version', (): string => readAppVersion());
     ipcMain.handle('app:get-update-status', (): AutoUpdateStatus => updateStatus);
     registerCountersIpc();
+    settings = readSettings();
+    registerSettingsIpc();
+    pool = readPool();
+    matchups = readMatchups();
+    player = { ...player, matchups: matchups.games };
+    registerPlayerIpc();
 
     app.dock?.setIcon(appIconPath);
     createWindow();

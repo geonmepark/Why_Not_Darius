@@ -61,3 +61,6 @@ my-counters.backup.md
 
 .vercel
 .env*
+
+# LCU 카나리아 덤프 (식별값은 지웠지만 개인 전적이라 커밋하지 않음)
+.scratch/lcu-dumps/

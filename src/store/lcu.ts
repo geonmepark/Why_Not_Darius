@@ -1,48 +1,24 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
-import type { LcuChampSelectCell, LcuStatus } from '../../electron/lcu/types';
+import type { DraftState, LcuStatus } from '../../electron/lcu/types';
 
 interface LcuState {
   status: LcuStatus;
-  theirTeam: LcuChampSelectCell[];
-  phase: string;
-  // championId > 0인 상대팀 픽 — String(championId)로 CounterMap 키와 매칭
-  confirmedOpponentIds: string[];
+  /** 챔프 선택 중일 때만 값이 있다 */
+  draft: DraftState | null;
 
   setStatus: (status: LcuStatus) => void;
-  setChampSelect: (theirTeam: LcuChampSelectCell[], phase: string) => void;
-  clearChampSelect: () => void;
+  setDraft: (draft: DraftState | null) => void;
 }
 
 export const useLcuStore = create<LcuState>()(
   devtools(
     (set) => ({
       status: 'disconnected',
-      theirTeam: [],
-      phase: '',
-      confirmedOpponentIds: [],
+      draft: null,
 
       setStatus: (status) => set({ status }, false, 'setStatus'),
-
-      setChampSelect: (theirTeam, phase) =>
-        set(
-          {
-            theirTeam,
-            phase,
-            confirmedOpponentIds: theirTeam
-              .filter((cell) => cell.championId > 0)
-              .map((cell) => String(cell.championId)),
-          },
-          false,
-          'setChampSelect',
-        ),
-
-      clearChampSelect: () =>
-        set(
-          { theirTeam: [], phase: '', confirmedOpponentIds: [] },
-          false,
-          'clearChampSelect',
-        ),
+      setDraft: (draft) => set({ draft }, false, 'setDraft'),
     }),
     { name: 'LcuStore' },
   ),
